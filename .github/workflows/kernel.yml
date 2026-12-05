@@ -35,6 +35,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Drop GCC-only warning flags
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          for root in (Path('main/scripts'), Path('device/scripts')):
+              for path in list(root.rglob('*.py')) + list(root.rglob('*.sh')):
+                  text = path.read_text()
+                  if 'Wno-unnecessary-virtual-specifier' not in text:
+                      continue
+                  text = re.sub(r",\s*'-Wno-unnecessary-virtual-specifier'", "", text)
+                  text = re.sub(r"'-Wno-unnecessary-virtual-specifier'\s*,\s*", "", text)
+                  text = text.replace(" -Wno-unnecessary-virtual-specifier", "")
+                  path.write_text(text)
+          PY
       - name: Install host tools and check the SDK
         run: |
           brew install cmake ninja unifdef llvm lld mtools openssl@3 dtc
