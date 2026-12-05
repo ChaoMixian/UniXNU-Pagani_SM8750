@@ -83,6 +83,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Drop the duplicate presenter archive entry
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('main/scripts/build-stage7-display.py')
+          text = path.read_text()
+          assert 'objects+=[presenter_late,dpu]' in text
+          path.write_text(text.replace('objects+=[presenter_late,dpu]', 'objects+=[dpu]'))
+          PY
       - name: Install host tools and check the SDK
         run: |
           brew install cmake ninja unifdef llvm lld mtools openssl@3 dtc
