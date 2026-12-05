@@ -1,0 +1,123 @@
+name: Pagani A830 kernel build (no vendor firmware)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: oneplus13t-metal-kernel-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+          persist-credentials: false
+      - name: Read the maintained main fork pin
+        id: main
+        run: |
+          revision=$(cat device/upstream.rev)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: IssacL04/UniXNU_Enc3l
+          ref: ${{ steps.main.outputs.revision }}
+          path: main
+          submodules: recursive
+          persist-credentials: false
+      - name: Drop GCC-only warning flags
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          for root in (Path('main/scripts'), Path('device/scripts')):
+              for path in list(root.rglob('*.py')) + list(root.rglob('*.sh')):
+                  text = path.read_text()
+                  if 'Wno-unnecessary-virtual-specifier' not in text:
+                      continue
+                  text = re.sub(r",\s*'-Wno-unnecessary-virtual-specifier'", "", text)
+                  text = re.sub(r"'-Wno-unnecessary-virtual-specifier'\s*,\s*", "", text)
+                  text = text.replace(" -Wno-unnecessary-virtual-specifier", "")
+                  path.write_text(text)
+          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install host tools and check the SDK
+        run: |
+          brew install cmake ninja unifdef llvm lld mtools openssl@3 dtc
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Generate the metal profile without vendor firmware
+        run: |
+          ln -sfn "$GITHUB_WORKSPACE/device/modules/Pagani" "$GITHUB_WORKSPACE/UniXNU-Pagani-Drivers"
+          python3 device/scripts/prepare-metal-profile.py --output device/.cache/metal-device
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('device/.cache/metal-device/board.toml')
+          text = path.read_text()
+          for token in (', "PaganiUsb"', ', "component:PaganiUsb"'):
+              assert token in text, token
+              text = text.replace(token, '')
+          assert '"build-pagani-gpu.py"' in text
+          path.write_text(text.replace('"build-pagani-gpu.py"', '"build-pagani-gpu.py --no-firmware"'))
+          PY
+      - name: Resolve the metal profile and fetch pinned sources
+        working-directory: main
+        run: |
+          ./unixnu defconfig oneplus13t_metal_defconfig -D ../device/.cache/metal-device
+          ./unixnu fetch xnu libplatform libdispatch AvailabilityVersions libpthread corecrypto-2023 IOStorageFamily
+          ./unixnu tree
+          OUTPUT="$PWD/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal"
+          mkdir -p "$OUTPUT/logs"
+          echo "UNIXNU_OUTDIR=$OUTPUT" >> "$GITHUB_ENV"
+          echo "UNIXNU_TREE=$OUTPUT/tree" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$PWD/scripts" >> "$GITHUB_ENV"
+          ./unixnu status --json > "$OUTPUT/status.json"
+      - name: Prepare original ABI inputs, trust and root-window policies
+        working-directory: main
+        run: |
+          ./unixnu ipsw fetch AppleLogo KernelCache OS Cryptex1,SystemOS StaticTrustCache Cryptex1,SystemTrustCache 2>&1 | tee "$UNIXNU_OUTDIR/logs/ipsw.log"
+          python3 "$UNIXNU_TREE/scripts/audit-stage7-display.py" out/ipsw/21H461/kernelcache.decompressed
+          python3 ../device/scripts/prepare-ufs-policies.py --tree "$UNIXNU_TREE" \
+            --inputs out/ipsw/21H461 --openssl-prefix "$(brew --prefix openssl@3)" \
+            2>&1 | tee "$UNIXNU_OUTDIR/logs/policies.log"
+          python3 ../device/scripts/prepare-original-trust.py --tree "$UNIXNU_TREE" \
+            --inputs out/ipsw/21H461 --output "$UNIXNU_OUTDIR/original-static-system.bundle" \
+            2>&1 | tee "$UNIXNU_OUTDIR/logs/trust.log"
+      - name: Prepare volatile Data from the original var tree
+        working-directory: main
+        run: |
+          sudo "$(command -v python3)" ../device/scripts/prepare-ram-data.py --tree "$UNIXNU_TREE" \
+            --source out/ipsw/21H461/044-76040-038.dmg --systemos out/ipsw/21H461/044-76034-038.dmg \
+            --output "$UNIXNU_OUTDIR/ram-data" --config "$UNIXNU_OUTDIR/.config" \
+            2>&1 | tee "$UNIXNU_OUTDIR/logs/ram-data.log"
+      - name: Build XNU and prelink
+        working-directory: main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./unixnu kernel -j 3 2>&1 | tee "$UNIXNU_OUTDIR/logs/build.log"
+      - name: Upload kernel and inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneplus13t-metal-kernel-${{ github.run_number }}
+          path: |
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/kernel/**
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/logs/**
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/status.json
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/.config
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/ram-data/**
+            main/out/oneplus13t/ipados-17.7.11-21H461/oneplus13t_metal/original-static-system.bundle
+          if-no-files-found: warn
+          retention-days: 7
