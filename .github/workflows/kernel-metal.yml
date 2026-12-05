@@ -46,6 +46,18 @@ jobs:
                   text = re.sub(r"'-Wno-unnecessary-virtual-specifier'\s*,\s*", "", text)
                   text = text.replace(" -Wno-unnecessary-virtual-specifier", "")
                   path.write_text(text)
+          vm = base / 'NativeAdrenoVm.cpp'
+          text = vm.read_text()
+          for old, new in (
+              ('r.arena->mapping==r.tables->mapping() && r.arena->upper_region==upper &&',
+               'r.arena->pages && r.arena->upper_region==upper &&'),
+              ('r.arena->capacity_pages==r.tables->bytes()/4096 && r.state->prepared &&',
+               'r.state->prepared &&'),
+              ('r.arena->capacity_pages*UINT64_C(4096)', 'r.tables->bytes()'),
+          ):
+              assert old in text, old
+              text = text.replace(old, new)
+          vm.write_text(text)
           PY
       - name: Declare proc_selfpid for the A830 sources
         run: |
