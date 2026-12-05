@@ -37,7 +37,7 @@ jobs:
           python3 - <<'PY'
           import re
           from pathlib import Path
-          for root in (Path('main/scripts'), Path('device/scripts')):
+          for root in (Path('main/scripts'), Path('device/scripts'), Path('device/modules/Pagani/drivers'), Path('device/modules/Pagani/kits')):
               for path in list(root.rglob('*.py')) + list(root.rglob('*.sh')):
                   text = path.read_text()
                   if 'Wno-unnecessary-virtual-specifier' not in text:
