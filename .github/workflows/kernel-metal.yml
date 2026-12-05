@@ -47,6 +47,27 @@ jobs:
                   text = text.replace(" -Wno-unnecessary-virtual-specifier", "")
                   path.write_text(text)
           PY
+      - name: Declare proc_selfpid for the A830 sources
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('device/modules/Pagani/drivers/Adreno830')
+          for name in ('NativeAdrenoPublish.cpp', 'NativeAdrenoUserClient.cpp'):
+              path = base / name
+              text = path.read_text()
+              if '#include <sys/proc.h>' in text:
+                  continue
+              if '#include <kern/task.h>\n' in text:
+                  text = text.replace('#include <kern/task.h>\n', '#include <kern/task.h>\n#include <sys/proc.h>\n', 1)
+              else:
+                  lines = text.splitlines(True)
+                  for index, line in enumerate(lines):
+                      if line.startswith('#include'):
+                          lines.insert(index + 1, '#include <sys/proc.h>\n')
+                          break
+                  text = ''.join(lines)
+              path.write_text(text)
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
