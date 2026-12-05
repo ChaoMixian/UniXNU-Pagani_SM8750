@@ -89,10 +89,13 @@ windows = [
 ]
 
 [firmware]
-patches = ["Resources/MuPatches/OnePlus13T.patch"]
-config = "oneplus13t"
-dsc = "Platforms/OnePlus/oneplus13tPkg/oneplus13t.dsc"
-fd = "Build/oneplus13tPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+# Upstream Mu-Silicium carries Platforms/OnePlus/paganiPkg for this board. The
+# preflight adds UniXNU, its registrar, the initrd handoff and the embedded
+# payload to that package (patches/uefi/pagani-unixnu.patch, idempotent).
+config = "pagani"
+dsc = "Platforms/OnePlus/paganiPkg/pagani.dsc"
+fd = "Build/paganiPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/apply-pagani-uefi.py --apply"]
 submodules = [
   "Binaries",
   "Common/Mu",

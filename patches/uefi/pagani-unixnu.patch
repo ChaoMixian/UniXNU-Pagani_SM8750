@@ -1,0 +1,234 @@
+diff --git a/BootShim/BootShim.S b/BootShim/BootShim.S
+index 4d20855..e2ccc6f 100644
+--- a/BootShim/BootShim.S
++++ b/BootShim/BootShim.S
+@@ -7,7 +7,7 @@ _StackBase:
+   .quad FD_BASE         /* Text Offset */
+ 
+ _StackSize:
+-  .quad FD_SIZE         /* Image Size */
++  .quad FD_SIZE + (_Payload - _Head) + EMBEDDED_PAYLOAD_SIZE /* Image Size */
+   .quad 0               /* Flags */
+   .quad 0               /* Reserved */
+   .quad 0               /* Reserved */
+@@ -20,7 +20,7 @@ _Start:
+   mov   x4, x1
+   ldr   x5, =FD_BASE
+   cmp   x4, x5
+-  beq   _Entry
++  beq   _PatchInitrd
+   ldr   x6,  =FD_SIZE
+ 
+ _CopyLoop:
+@@ -30,6 +30,141 @@ _CopyLoop:
+   b.ne  _CopyLoop
+   ldr   x5, =FD_BASE
+ 
++/*
++ * The bootloader may hand over an initrd that is not our payload (this ABL
++ * uses init_boot's ramdisk during fastboot boot). Point the Mu-Silicium
++ * handoff at the FAT image appended after the firmware volume so that the
++ * stock UniXNURamDiskDxe publishes it as a block device.
++ */
++_PatchInitrd:
++  ldr   x14, =EMBEDDED_PAYLOAD_SIZE
++  cbz   x14, _Entry
++  cbz   x0, _Entry
++  mov   x9, x0
++  ldr   w10, [x9]
++  ldr   w11, =0xedfe0dd0           /* FDT magic, little-endian load */
++  cmp   w10, w11
++  b.ne  _Entry
++
++  ldr   w10, [x9, #8]              /* off_dt_struct */
++  rev   w10, w10
++  add   x11, x9, x10
++  ldr   w12, [x9, #12]             /* off_dt_strings */
++  rev   w12, w12
++  add   x12, x9, x12
++  ldr   w15, [x9, #36]             /* size_dt_struct */
++  rev   w15, w15
++  add   x15, x11, x15              /* end of struct block */
++
++  adr   x13, _Payload
++  ldr   x16, =FD_SIZE
++  add   x13, x13, x16              /* payload start */
++  add   x14, x13, x14              /* payload end */
++
++  mov   x19, #0                    /* inside /chosen */
++
++_NextToken:
++  cmp   x11, x15
++  b.hs  _Entry
++  ldr   w16, [x11]
++  rev   w16, w16
++  add   x11, x11, #4
++  cmp   w16, #1                    /* FDT_BEGIN_NODE */
++  b.eq  _BeginNode
++  cmp   w16, #2                    /* FDT_END_NODE */
++  b.eq  _EndNode
++  cmp   w16, #3                    /* FDT_PROP */
++  b.eq  _Property
++  b     _NextToken                 /* FDT_NOP and padding */
++
++_BeginNode:
++  ldr   w16, [x11]
++  ldr   w17, =0x736f6863           /* "chos" */
++  cmp   w16, w17
++  b.ne  _SkipName
++  ldrh  w16, [x11, #4]
++  ldr   w17, =0x6e65               /* "en" */
++  cmp   w16, w17
++  b.ne  _SkipName
++  ldrb  w16, [x11, #6]
++  cbnz  w16, _SkipName
++  mov   x19, #1                    /* entered /chosen */
++
++_SkipName:
++  mov   x20, x11
++_FindNul:
++  ldrb  w16, [x20], #1
++  cbnz  w16, _FindNul
++  ldr   x17, =0xfffffffffffffffc
++  add   x20, x20, #3
++  and   x11, x20, x17              /* skip the padded node name */
++  b     _NextToken
++
++_EndNode:
++  cbz   x19, _NextToken
++  b     _Entry                     /* /chosen closed */
++
++_Property:
++  ldr   w16, [x11]                 /* value length */
++  rev   w16, w16
++  ldr   w17, [x11, #4]             /* name offset */
++  rev   w17, w17
++  add   x18, x12, x17              /* property name */
++  add   x11, x11, #8               /* property value */
++  cbz   x19, _SkipValue
++  ldr   x20, [x18]
++  ldr   x21, =0x6e692c78756e696c   /* "linux,in" */
++  cmp   x20, x21
++  b.ne  _SkipValue
++  ldr   w20, [x18, #8]
++  ldr   w21, =0x64727469           /* "itrd" */
++  cmp   w20, w21
++  b.ne  _SkipValue
++  ldrb  w20, [x18, #12]
++  cmp   w20, #0x2d                 /* '-' */
++  b.ne  _SkipValue
++  ldrb  w20, [x18, #13]
++  cmp   w20, #0x73                 /* 's' -> linux,initrd-start */
++  b.eq  _WriteStart
++  cmp   w20, #0x65                 /* 'e' -> linux,initrd-end */
++  b.ne  _SkipValue
++  ldrb  w20, [x18, #16]
++  cbnz  w20, _SkipValue
++  cmp   w16, #8
++  b.eq  _WriteEnd8
++  cmp   w16, #4
++  b.ne  _SkipValue
++  rev   w20, w14
++  str   w20, [x11]
++  b     _SkipValue
++
++_WriteEnd8:
++  rev   x20, x14
++  str   x20, [x11]
++  b     _SkipValue
++
++_WriteStart:
++  ldrb  w20, [x18, #18]
++  cbnz  w20, _SkipValue
++  cmp   w16, #8
++  b.eq  _WriteStart8
++  cmp   w16, #4
++  b.ne  _SkipValue
++  rev   w20, w13
++  str   w20, [x11]
++  b     _SkipValue
++
++_WriteStart8:
++  rev   x20, x13
++  str   x20, [x11]
++
++_SkipValue:
++  add   x16, x16, #3
++  ldr   x17, =0xfffffffffffffffc
++  and   x16, x16, x17
++  add   x11, x11, x16              /* skip the padded value */
++  b     _NextToken
++
+ _Entry:
+   br    x5
+ 
+@@ -38,5 +173,6 @@ _Dead:
+ 
+ .text
+ .align 4
++.ltorg
+ 
+ _Payload:
+diff --git a/BootShim/Makefile b/BootShim/Makefile
+index 1aa5912..57a39ae 100644
+--- a/BootShim/Makefile
++++ b/BootShim/Makefile
+@@ -3,6 +3,7 @@ TARGET            = aarch64-linux-gnu
+ CC                = clang
+ CFLAGS            = --target=$(TARGET)
+ OBJCOPY           = llvm-objcopy
++EMBEDDED_PAYLOAD_SIZE ?= 0
+ 
+ all: BootShim.elf BootShim.bin
+ 
+@@ -10,6 +11,6 @@ BootShim.bin: BootShim.elf
+ 	$(OBJCOPY) -O binary $< $@
+ 
+ BootShim.elf: BootShim.S
+-	$(CC) ${CFLAGS} -c $< -o $@ -DREQUIRES_KERNEL_HEADER=$(REQUIRES_KERNEL_HEADER) -DFD_BASE=$(FD_BASE) -DFD_SIZE=$(FD_SIZE)
++	$(CC) ${CFLAGS} -c $< -o $@ -DREQUIRES_KERNEL_HEADER=$(REQUIRES_KERNEL_HEADER) -DFD_BASE=$(FD_BASE) -DFD_SIZE=$(FD_SIZE) -DEMBEDDED_PAYLOAD_SIZE=$(EMBEDDED_PAYLOAD_SIZE)
+ 
+ BootShim.S:
+diff --git a/Platforms/OnePlus/paganiPkg/pagani.dsc b/Platforms/OnePlus/paganiPkg/pagani.dsc
+index 65ede97..87ef912 100644
+--- a/Platforms/OnePlus/paganiPkg/pagani.dsc
++++ b/Platforms/OnePlus/paganiPkg/pagani.dsc
+@@ -80,8 +80,21 @@
+   #
+   ConfigurationMapLib|paganiPkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf
+ 
++  #
++  # UniXNU boot manager core
++  #
++  UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
++
+ [Components]
+   #
+   # ACPI Tables
+   #
+   #pagani/AcpiTables.inf
++
++  #
++  # UniXNU: boot menu, XNU loader and Mu-Silicium initrd handoff
++  #
++  UniXNUPkg/Application/UniXNU/UniXNU.inf
++  UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
++  UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
++  DarwinBootPkg/Driver/DarwinBoot.inf
+diff --git a/Platforms/OnePlus/paganiPkg/pagani.fdf b/Platforms/OnePlus/paganiPkg/pagani.fdf
+index 8ad0fd8..fe71f41 100644
+--- a/Platforms/OnePlus/paganiPkg/pagani.fdf
++++ b/Platforms/OnePlus/paganiPkg/pagani.fdf
+@@ -90,6 +90,12 @@ READ_LOCK_STATUS   = TRUE
+   INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
+   INF SiliciumPkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
+ 
++  # UniXNU
++  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
++  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
++  INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
++  INF DarwinBootPkg/Driver/DarwinBoot.inf
++
+   # ACPI
+   #INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+   #INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
