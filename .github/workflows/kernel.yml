@@ -40,7 +40,7 @@ jobs:
           python3 - <<'PY'
           import re
           from pathlib import Path
-          for root in (Path('main/scripts'), Path('device/scripts')):
+          for root in (Path('main/scripts'), Path('device/scripts'), Path('device/modules/Pagani/drivers'), Path('device/modules/Pagani/kits')):
               for path in list(root.rglob('*.py')) + list(root.rglob('*.sh')):
                   text = path.read_text()
                   if 'Wno-unnecessary-virtual-specifier' not in text:
@@ -49,6 +49,15 @@ jobs:
                   text = re.sub(r"'-Wno-unnecessary-virtual-specifier'\s*,\s*", "", text)
                   text = text.replace(" -Wno-unnecessary-virtual-specifier", "")
                   path.write_text(text)
+          PY
+      - name: Drop the duplicate presenter archive entry
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('main/scripts/build-stage7-display.py')
+          text = path.read_text()
+          assert 'objects+=[presenter_late,dpu]' in text
+          path.write_text(text.replace('objects+=[presenter_late,dpu]', 'objects+=[dpu]'))
           PY
       - name: Install host tools and check the SDK
         run: |
