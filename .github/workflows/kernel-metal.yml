@@ -60,6 +60,7 @@ jobs:
       - name: Generate the metal profile without vendor firmware
         run: |
           ln -sfn "$GITHUB_WORKSPACE/device/modules/Pagani" "$GITHUB_WORKSPACE/UniXNU-Pagani-Drivers"
+          mkdir -p device/.cache/firmware
           python3 device/scripts/prepare-metal-profile.py --output device/.cache/metal-device
           python3 - <<'PY'
           from pathlib import Path
