@@ -28,6 +28,9 @@ CONFIG_XNU_OWNER_DATA_MOUNT=y
 # OWNER_DATA_VOLUME_UUID is set from the actual RAM seed before the build.
 CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 CONFIG_XNU_VERIFIED_ROOT_ARCHIVE="{tree}/build/verified-root-os-xnu-bundle/libVerifiedRootProbe.a"
+# The CPU display and the haptics/torch patches keep references to the A830
+# helpers; this archive supplies no-ops when the vendor GPU firmware is absent.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="{tree}/build/pagani-gpu-stub/libPaganiGpuStub.a"
 # CONFIG_XNU_NATIVE_ADRENO is not set
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 CONFIG_XNU_BOOT_PROGRESS=y

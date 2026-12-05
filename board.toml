@@ -33,7 +33,8 @@ archives = [
   "component:NativeRamBlock",
   "component:ShengPlatformPower",
   "build-pagani-verified-root-probe.py --component os --include-systemos",
-  "component:NativeMobileDisplay"
+  "component:NativeMobileDisplay",
+  "build-pagani-gpu-stub.py"
 ]
 
 [kernel.prelink]
