@@ -55,6 +55,7 @@ jobs:
       - name: Resolve isolated Metal profile
         working-directory: source/UniXNU
         run: |
+          mkdir -p ../UniXNU-Pagani_SM8750/.cache/firmware
           python3 ../UniXNU-Pagani_SM8750/scripts/prepare-metal-profile.py --soc ../UniXNU-sm8750-common
           ./unixnu defconfig oneplus13t_metal_defconfig -D ../UniXNU-Pagani_SM8750/.cache/metal-device
           ./unixnu fetch xnu libplatform libdispatch AvailabilityVersions libpthread corecrypto-2023 IOStorageFamily
