@@ -68,8 +68,23 @@ jobs:
           ./unixnu status --json > "$OUTPUT/status.json"
       - name: Prepare the Wi-Fi stack sources
         run: |
-          python3 "$UNIXNU_TREE/drivers/PaganiWifi/Ath12kWifi/tools/test-fetch-sources.py"
-          bash "$UNIXNU_TREE/drivers/PaganiWifi/Ath12kWifi/tools/fetch-sources.sh"
+          T="$UNIXNU_TREE/drivers/PaganiWifi/Ath12kWifi"
+          mkdir -p "$T/deps"
+          if [ ! -d "$T/deps/linux/.git" ]; then
+            git clone -q --depth 1 --branch v7.0.14 --filter=blob:none --sparse \
+              https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git "$T/deps/linux"
+          fi
+          if [ ! -d "$T/deps/freebsd/.git" ]; then
+            git clone -q --depth 1 --branch releng/15.1 --filter=blob:none --sparse \
+              https://github.com/freebsd/freebsd-src.git "$T/deps/freebsd"
+          fi
+          if ! git -C "$T/deps/freebsd" cat-file -e 95719d8a895bf8170851e9844d9b4092b1d2b6fe^{commit} 2>/dev/null; then
+            git -C "$T/deps/freebsd" fetch -q --depth 1 origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe \
+              || git -C "$T/deps/freebsd" fetch -q --shallow-since=2026-06-01 origin releng/15.1
+          fi
+          git -C "$T/deps/freebsd" checkout -q 95719d8a895bf8170851e9844d9b4092b1d2b6fe
+          git -C "$T/deps/freebsd" sparse-checkout set --no-cone /sys/compat/linuxkpi/ /sys/net80211/ /sys/sys/
+          python3 "$T/tools/fetch-sources.py"
       - name: Prepare IPSW and original trust
         working-directory: source/UniXNU
         run: |
